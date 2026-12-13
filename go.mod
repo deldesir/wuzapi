@@ -65,8 +65,8 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	go.mau.fi/libsignal v0.2.2 // indirect
 	go.mau.fi/util v0.10.1 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.62.0
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	rsc.io/qr v0.2.0 // indirect
 )
