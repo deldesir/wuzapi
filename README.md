@@ -12,6 +12,17 @@ Whatsmeow does not use Puppeteer on headless Chrome, nor an Android emulator. It
 **Using this software in violation of WhatsApp’s Terms of Service can get your number banned**:  
 Be very careful—do not use this to send SPAM or anything similar. Use at your own risk. If you need to develop something for commercial purposes, contact a WhatsApp global solution provider and sign up for the WhatsApp Business API service instead.
 
+## Sponsor: Unipile
+
+<a href="https://www.unipile.com/communication-api/messaging-api/whatsapp-api/?utm_source=partner&amp;utm_medium=referral&amp;utm_campaign=wuzapi">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/sponsors/unipile-banner-whatsapp-dark.png">
+    <img src="./docs/sponsors/unipile-banner-whatsapp-light.png" alt="Unipile — hosted WhatsApp API">
+  </picture>
+</a>
+
+**Hosted WhatsApp API and MCP, no server to set up.** Connect your users' WhatsApp accounts by QR code, then send and receive messages through one API. Unipile runs the sessions and infrastructure for you. LinkedIn, email and calendar also available. GDPR, SOC 2 Type II. **[Try it free for 7 days →](https://www.unipile.com/communication-api/messaging-api/whatsapp-api/?utm_source=partner&utm_medium=referral&utm_campaign=wuzapi)**
+
 ## Available endpoints
 
 * **Session:** Connect, disconnect, and log out from WhatsApp. Retrieve connection status and QR codes for scanning.
@@ -80,6 +91,7 @@ you can use to alter behaviour
 * -skipmedia : Skip downloading media from messages
 * -skipcontacts : Do not store contacts and chat settings synced from WhatsApp (see [Contact data minimization](#contact-data-minimization))
 * -wadebug : enable whatsmeow debug, either INFO or DEBUG levels are suported
+* -webhookverifytls : verify the TLS certificate of webhook receivers (default false, see [Webhook TLS verification](#webhook-tls-verification))
 
 * -sslcertificate : SSL Certificate File
 * -sslprivatekey : SSL Private Key File
@@ -259,6 +271,10 @@ WUZAPI_GLOBAL_WEBHOOK= # Global webhook URL for all instances
 WUZAPI_AUTO_PRESENCE=available # use unavailable to preserve primary-phone push notifications
 WUZAPI_PROXY_POOL_FALLBACK=block # use direct to connect without a proxy when the proxy pool is full
 WUZAPI_HISTORY_TRIM_INTERVAL=1 # trim a chat's history on every Nth saved message
+WUZAPI_STARTUP_CONNECT_GAP= # e.g. 10m: connect the sessions one at a time at startup (empty or 0: all at once)
+WUZAPI_STARTUP_CONNECT_FIRST= # comma-separated user names that connect first
+WUZAPI_STARTUP_CONNECT_UNTIL= # RFC3339 time: the gap applies only to a start before it
+WUZAPI_WEBHOOK_VERIFY_TLS=false # use true to verify webhook receivers' TLS certificates
 ```
 
 `WUZAPI_AUTO_PRESENCE` controls the presence announced after a session connects or
@@ -270,6 +286,42 @@ client offline so WhatsApp continues sending push notifications to the primary p
 enabled proxies but all of them are at capacity. The default `block` refuses the connect
 with `503`, so a number never silently connects from the host IP. Set it to `direct` to
 connect without a proxy instead; nothing is saved, so the next connect tries the pool again.
+
+### Staged startup connect
+
+At startup WuzAPI reconnects every session that was connected at shutdown, all in the
+same second. With many sessions this can open all connections at once, which WhatsApp or
+a shared proxy may not accept well. Set `WUZAPI_STARTUP_CONNECT_GAP` to connect them one
+at a time instead: the first session connects at once and each next one connects the
+gap after the previous one started.
+
+```
+WUZAPI_STARTUP_CONNECT_GAP=10m
+WUZAPI_STARTUP_CONNECT_FIRST=alpha,beta
+WUZAPI_STARTUP_CONNECT_UNTIL=2026-12-31T00:00:00Z
+```
+
+* `WUZAPI_STARTUP_CONNECT_GAP`: a Go duration such as `30s` or `10m`, at most `24h`. Unset,
+  empty or `0` keeps the default behavior (all sessions at once). A value that is set but
+  invalid (for example `10min`, or a negative number) logs one error and uses `10m`, so a
+  typo does not turn the staging off.
+* `WUZAPI_STARTUP_CONNECT_FIRST`: comma-separated user names (`users.name`) that connect first,
+  in that order. Every other session follows, sorted by name. A name that matches no
+  connected user is ignored with a warning. It has no effect without a gap.
+* `WUZAPI_STARTUP_CONNECT_UNTIL`: an RFC3339 time that makes the gap a one-shot window.
+  When set, the gap applies only to a process that starts before that time; a later start
+  connects every session at once. Unset or empty: the gap applies at every start. An invalid
+  value logs one error and the gap applies. It is read once at startup and ignored without a gap.
+
+The sessions connect in a background goroutine, so `/health` and the HTTP server do not
+wait. With N sessions the last one connects (N-1) times the gap after the start. A session
+that waits answers sends with `no session`; WhatsApp keeps what it missed and delivers it
+after the session connects. While a session waits, `/session/status` and its row in
+`/admin/users` report `connected: false` plus `startupPending: true` and `startupConnectAt`
+(an RFC3339 estimate). At its turn a session is read again from the database and goes through the
+same reservation as `/session/connect`: a session that was connected or disconnected in the
+meantime is skipped and does not use up a gap. `POST /session/disconnect` on a waiting
+session cancels its turn and clears `connected`. The loop stops on SIGTERM or SIGINT.
 
 ### Closed-socket recovery
 
@@ -302,6 +354,11 @@ recovery completes.
 Set `WUZAPI_APPSTATE_RECOVERY=false` or pass `-appstaterecovery=false` to disable it
 (enabled by default). The environment variable overrides the flag.
 
+If the phone never repairs a collection, `POST /session/appstate/reset` asks it to
+reset that collection as a last resort. This logs out every linked device of the
+account, which must then be linked again; it is never sent automatically. See
+[API.md](API.md#reset-app-state-collections).
+
 ### RabbitMQ Integration
 WuzAPI supports sending WhatsApp events to a RabbitMQ queue for global event distribution. When enabled, all WhatsApp events will be published to the specified queue regardless of individual user webhook configurations.
 
@@ -318,6 +375,20 @@ When enabled:
 * Events will include the userId and instanceName
 * This works alongside webhook configurations - events will be sent to both RabbitMQ and any configured webhooks
 * The integration is global and affects all instances
+
+WuzAPI tries to connect once during startup. If that attempt fails or the
+connection later drops, it retries in the background after 3 seconds, doubling
+the delay up to 60 seconds. Events missed during an outage are not replayed.
+
+### Webhook TLS verification
+
+By default, webhook deliveries do not verify the receiver's TLS certificate, so
+existing deployments that post to receivers with self-signed certificates keep
+working. Without verification, anyone on the network path can impersonate the
+receiver and read or alter every event. Set `WUZAPI_WEBHOOK_VERIFY_TLS=true` (or
+`-webhookverifytls`) to verify certificates against the system's trusted roots;
+`.env.sample` enables it for new installations. A receiver with a self-signed or
+private CA certificate then needs that CA in the container's or host's trust store.
 
 ### Webhook Security with HMAC
 
@@ -666,6 +737,20 @@ and do not automatically rewrite WuzAPI's local message history.
 because the no-op contact store does not report name changes; live `Contact`
 and chat-setting events can still be delivered. See
 [chat and contact event details](API.md#chat-and-contact-change-events).
+
+## Disappearing messages
+
+WhatsApp hides a message in a chat with a disappearing-message timer only when
+the sender stamps the timer on it. Set `WUZAPI_RESPECT_DISAPPEARING_MESSAGES=true`
+to have WuzAPI do that. It learns each chat's timer per account from group info
+events, history sync, ephemeral setting messages and the context of messages seen
+in the chat (including your own, sent from another device), stores it in the
+database (`disappearing_chats`, kept per WuzAPI user and per linked WhatsApp account, so a different number paired later never inherits them), and adds it to text, media, contact, location,
+poll and similar messages sent there, keeping any quote or mention already set.
+Chats WuzAPI has not learnt a timer for are sent as before: there is no default
+timer. A timer change or switching it off is followed once WuzAPI sees it, including a change made through `/group/ephemeral`; an
+older setting never overrides a newer one. It is off by default, and while off
+nothing is learnt, stored or stamped. Rows are deleted with the user.
 
 ## Contact data minimization
 
