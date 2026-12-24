@@ -106,6 +106,7 @@ func (s *server) routes() {
 	s.router.Handle("/session/passkey-confirm", c.Then(s.PasskeyConfirm())).Methods("POST")
 	s.router.Handle("/session/passkey-status", c.Then(s.GetPasskeyStatus())).Methods("GET")
 	s.router.Handle("/session/history", c.Then(s.RequestHistorySync())).Methods("GET")
+	s.router.Handle("/session/appstate/reset", c.Then(s.ResetAppState(sendAppStateReset))).Methods("POST")
 
 	s.router.Handle("/webhook", c.Then(s.SetWebhook())).Methods("POST")
 	s.router.Handle("/webhook", c.Then(s.GetWebhook())).Methods("GET")
@@ -173,6 +174,7 @@ func (s *server) routes() {
 	s.router.Handle("/user/unblock", c.Then(s.UnblockUser())).Methods("POST")
 	s.router.Handle("/user/blocklist", c.Then(s.GetBlocklist())).Methods("GET")
 	s.router.Handle("/user/lid/{jid}", c.Then(s.GetUserLID())).Methods("GET")
+	s.router.Handle("/user/pn/{lid}", c.Then(s.GetUserPN())).Methods("GET")
 	s.router.Handle("/user/privacy", c.Then(s.GetPrivacySettings())).Methods("GET")
 	s.router.Handle("/user/privacy", c.Then(s.SetPrivacySetting())).Methods("POST")
 
