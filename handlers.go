@@ -2490,6 +2490,12 @@ func (s *server) SendButtons() http.HandlerFunc {
 	}
 }
 
+// Phones show a list only when its <biz> node is typed product_list. whatsmeow
+// takes that word from this map, and the message itself stays SINGLE_SELECT.
+func init() {
+	waE2E.ListMessage_ListType_name[int32(waE2E.ListMessage_SINGLE_SELECT)] = "PRODUCT_LIST"
+}
+
 // whatsmeow unwraps DocumentWithCaptionMessage and adds the list's <biz>
 // node. Adding a second one via AdditionalNodes causes server error 479.
 func buildListEnvelope(list *waE2E.ListMessage, id string) (*waE2E.Message, whatsmeow.SendRequestExtra) {
