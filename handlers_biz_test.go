@@ -27,8 +27,11 @@ func TestListBusinessNode(t *testing.T) {
 		t.Fatalf("expected enc and one automatic biz node, got %v", nodes)
 	}
 	child := nodes[1].GetChildByTag("list")
-	if child.Attrs["type"] != "single_select" || child.Attrs["v"] != "2" {
+	if child.Attrs["type"] != "product_list" || child.Attrs["v"] != "2" {
 		t.Fatalf("unexpected list node: %v", child)
+	}
+	if list.GetListType() != waE2E.ListMessage_SINGLE_SELECT {
+		t.Fatalf("the message itself must stay a single select, got %v", list.GetListType())
 	}
 }
 
